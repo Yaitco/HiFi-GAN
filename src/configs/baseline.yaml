@@ -21,6 +21,7 @@ trainer:
   epoch_len: 500
   device_tensors: ["data_object", "labels"] # which tensors should be on device (ex. GPU)
   resume_from: null # null or path to the checkpoint dir with *.pth and config.yaml
+  trust_legacy_checkpoint: false # Allow pickle loading for trusted older checkpoints only
   device: auto # device name or "auto"
   override: False # if True, will override the previous run with the same name
   monitor: "max test_MulticlassAccuracy" # "off" or "max/min metric_name", i.e. our goal is to maximize/minimize metric

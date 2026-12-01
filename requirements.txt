@@ -1,10 +1,14 @@
-torch==2.2.0
-torchvision==0.17.0
+# Python 3.13, Google Colab CPU/GPU
+torch==2.14.1
+torchvision==0.29.1
+torchaudio==2.11.0
 torchmetrics
-numpy==1.26.4
+numpy==2.4.6
+librosa==0.11.0
+soundfile==0.14.0
 tqdm
 matplotlib
-pandas
+pandas==2.2.3
 wandb
 comet_ml
 hydra-core
