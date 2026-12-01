@@ -1,0 +1,19 @@
+train:
+  _target_: torch.utils.data.DataLoader
+  batch_size: 16
+  num_workers: 4
+  pin_memory: true
+  persistent_workers: true
+  prefetch_factor: 2
+  shuffle: false
+  drop_last: true
+
+inference:
+  _target_: torch.utils.data.DataLoader
+  batch_size: 1
+  num_workers: 2
+  pin_memory: true
+  persistent_workers: true
+  prefetch_factor: 2
+  shuffle: false
+  drop_last: false

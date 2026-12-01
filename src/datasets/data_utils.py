@@ -1,10 +1,10 @@
 from itertools import repeat
 
 from hydra.utils import instantiate
+from torch.utils.data import WeightedRandomSampler
 
 from src.datasets.collate import collate_fn
 from src.utils.init_utils import set_worker_seed
-
 
 def inf_loop(dataloader):
     """
@@ -70,17 +70,24 @@ def get_dataloaders(config, device):
     for dataset_partition in config.datasets.keys():
         dataset = datasets[dataset_partition]
 
-        assert config.dataloader.batch_size <= len(dataset), (
-            f"The batch size ({config.dataloader.batch_size}) cannot "
+        loader_config = (
+            config.dataloader.train
+            if dataset_partition == "train"
+            else config.dataloader.inference
+        )
+
+        assert loader_config.batch_size <= len(dataset), (
+            f"The batch size ({loader_config.batch_size}) cannot "
             f"be larger than the dataset length ({len(dataset)})"
         )
 
+        sampler = WeightedRandomSampler(dataset.get_sample_weights(), len(dataset)) if dataset_partition == "train" else None
+
         partition_dataloader = instantiate(
-            config.dataloader,
+            loader_config,
             dataset=dataset,
             collate_fn=collate_fn,
-            drop_last=(dataset_partition == "train"),
-            shuffle=(dataset_partition == "train"),
+            sampler=sampler,
             worker_init_fn=set_worker_seed,
         )
         dataloaders[dataset_partition] = partition_dataloader

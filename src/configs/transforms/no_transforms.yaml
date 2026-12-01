@@ -1,0 +1,7 @@
+instance_transforms:
+  train: {}
+  inference: {}
+
+batch_transforms:
+  train: {}
+  inference: {}
