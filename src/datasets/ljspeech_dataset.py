@@ -37,7 +37,7 @@ class LJSpeechDataset(BaseAudioDataset):
         metadata_path = self.root / "metadata.csv"
 
         with open(metadata_path, "r", encoding="utf-8", newline="") as file:
-            reader = csv.reader(file, delimiter="|")
+            reader = csv.reader(file, delimiter="|", quoting=csv.QUOTE_NONE)
             
             for row in tqdm(reader, desc="Building LJSpeech index"):
                 path = self.root / 'wavs' / f'{row[0]}.wav'

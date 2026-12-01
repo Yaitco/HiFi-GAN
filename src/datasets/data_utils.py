@@ -43,7 +43,7 @@ def move_batch_transforms_to_device(batch_transforms, device):
                 transforms[transform_name] = transforms[transform_name].to(device)
 
 
-def get_dataloaders(config, device):
+def get_dataloaders(config, device, *, include_train=True):
     """
     Create dataloaders for each of the dataset partitions.
     Also creates instance and batch transforms.
@@ -51,6 +51,7 @@ def get_dataloaders(config, device):
     Args:
         config (DictConfig): hydra experiment config.
         device (str): device to use for batch transforms.
+        include_train (bool): whether to create the training dataloader.
     Returns:
         dataloaders (dict[DataLoader]): dict containing dataloader for a
             partition defined by key.
@@ -62,20 +63,21 @@ def get_dataloaders(config, device):
     batch_transforms = instantiate(config.transforms.batch_transforms)
     move_batch_transforms_to_device(batch_transforms, device)
 
-    # dataset partitions init
-    datasets = instantiate(config.datasets)  # instance transforms are defined inside
-
     # dataloaders init
     dataloaders = {}
-    for dataset_partition in config.datasets.keys():
-        dataset = datasets[dataset_partition]
+    for dataset_partition, dataset_config in config.datasets.items():
+        if dataset_partition == "train":
+            if not include_train:
+                continue
+            loader_config = config.dataloader.train
+        else:
+            loader_config = config.dataloader.inference
+            assert loader_config.batch_size == 1, (
+                f"Inference batch size must be 1 for variable-length audio "
+                f"(partition '{dataset_partition}', got {loader_config.batch_size})"
+            )
 
-        loader_config = (
-            config.dataloader.train
-            if dataset_partition == "train"
-            else config.dataloader.inference
-        )
-
+        dataset = instantiate(dataset_config)
         assert loader_config.batch_size <= len(dataset), (
             f"The batch size ({loader_config.batch_size}) cannot "
             f"be larger than the dataset length ({len(dataset)})"

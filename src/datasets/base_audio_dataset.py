@@ -55,12 +55,9 @@ class BaseAudioDataset(BaseDataset):
         data_object = self.load_object(data_path)
         data_object = self._crop_and_pad(data_object)
     
-        instance_data = {"audio": data_object}
-        instance_data.update(data_dict) 
+        instance_data = {**data_dict, "audio": data_object}
 
         instance_data = self.preprocess_data(instance_data)
-        
-        instance_data = {**data_dict, "audio": data_object}
 
         return instance_data
 
