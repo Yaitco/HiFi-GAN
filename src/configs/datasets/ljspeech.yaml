@@ -1,0 +1,29 @@
+train:
+  _target_: src.datasets.LJSpeechDataset
+  root: data/LJSpeech-1.1
+  sample_rate: 22050
+  segment_size: 8192
+  split: "train"
+  val_size: 100
+  test_size: 300
+  seed: 42
+
+val:
+  _target_: src.datasets.LJSpeechDataset
+  root: ${datasets.train.root}
+  sample_rate: ${datasets.train.sample_rate}
+  segment_size: null
+  split: "val"
+  val_size: ${datasets.train.val_size}
+  test_size: ${datasets.train.test_size}
+  seed: ${datasets.train.seed}
+
+test:
+  _target_: src.datasets.LJSpeechDataset
+  root: ${datasets.train.root}
+  sample_rate: ${datasets.train.sample_rate}
+  segment_size: null
+  split: "test"
+  val_size: ${datasets.train.val_size}
+  test_size: ${datasets.train.test_size}
+  seed: ${datasets.train.seed}
