@@ -1,0 +1,13 @@
+generator:
+  _target_: torch.optim.AdamW
+  lr: 2e-4
+  betas: [0.8, 0.99]
+  weight_decay: 0.01
+  eps: 1e-8
+
+discriminator:
+  _target_: torch.optim.AdamW
+  lr: 2e-4
+  betas: [0.8, 0.99]
+  weight_decay: 0.01
+  eps: 1e-8

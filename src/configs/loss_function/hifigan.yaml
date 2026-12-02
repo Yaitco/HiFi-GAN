@@ -1,0 +1,3 @@
+lambda_adv: 1.0
+lambda_fm: 2.0
+lambda_mel: 45.0

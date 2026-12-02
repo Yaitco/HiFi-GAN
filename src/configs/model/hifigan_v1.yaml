@@ -1,0 +1,40 @@
+_target_: src.model.hifigan.HiFiGAN
+
+generator:
+  _target_: src.model.generator.Generator
+  n_mels: ${mel_spectrogram.n_mels}
+  initial_channels: 512
+
+  upsample_rates: [8, 8, 2, 2]
+  upsample_kernel_sizes: [16, 16, 4, 4]
+
+  resblock_kernel_sizes: [3, 7, 11]
+  resblock_dilations:
+    - [1, 3, 5]
+    - [1, 3, 5]
+    - [1, 3, 5]
+
+  negative_slope: 0.1
+
+mpd:
+  _target_: src.model.mdp.MultiPeriodDiscriminator
+  periods: [2, 3, 5, 7, 11]
+  channels: [32, 128, 512, 1024, 1024]
+  kernel_size: 5
+  stride: 3
+  negative_slope: 0.1
+
+msd:
+  _target_: src.model.msd.MultiScaleDiscriminator
+  num_scales: 3
+
+  channels: [128, 128, 256, 512, 1024, 1024, 1024]
+  kernel_sizes: [15, 41, 41, 41, 41, 41, 5]
+  strides: [1, 2, 2, 4, 4, 1, 1]
+  groups: [1, 4, 16, 16, 16, 16, 1]
+
+  pool_kernel_size: 4
+  pool_stride: 2
+  pool_padding: 2
+
+  negative_slope: 0.1

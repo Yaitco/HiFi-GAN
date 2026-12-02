@@ -1,0 +1,11 @@
+defaults:
+  - model: hifigan_v1
+  - writer: wandb
+  - datasets: ljspeech
+  - dataloader: hifigan
+  - transforms: hifigan
+  - mel_spectrogram: default
+  - optimizer: hifigan
+  - lr_scheduler: hifigan
+  - loss_function: hifigan
+  - _self_
