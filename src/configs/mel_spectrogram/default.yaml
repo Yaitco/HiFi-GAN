@@ -1,0 +1,16 @@
+_target_: src.transforms.mel_spectrogram.MelSpectrogram
+
+sample_rate: ${datasets.train.sample_rate}
+n_fft: 1024
+win_length: 1024
+hop_length: 256
+n_mels: 80
+f_min: 0.0
+f_max: 8000.0
+power: 1.0
+normalized: false
+norm: slaney
+mel_scale: slaney
+center: true
+pad_mode: reflect
+clamp_min: 1e-5
