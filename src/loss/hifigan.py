@@ -1,4 +1,5 @@
 import torch
+from torch import nn
 import torch.nn.functional as F
 
 def discriminator_loss(real_scores, fake_scores):
@@ -48,3 +49,36 @@ def generator_loss(
         "loss_fm": loss_fm,
         "loss_mel": loss_mel,
     }
+
+class HiFiGANLoss(nn.Module):
+    def __init__(
+        self,
+        lambda_adv: float = 1.0,
+        lambda_fm: float = 2.0,
+        lambda_mel: float = 45.0,
+    ):
+        self.lambda_adv = lambda_adv
+        self.lambda_fm = lambda_fm
+        self.lambda_mel = lambda_mel
+
+    def discriminator_loss(self, real_scores, fake_scores):
+        return discriminator_loss(real_scores, fake_scores)
+
+    def generator_loss(
+        self,
+        fake_scores,
+        real_feature_maps,
+        fake_feature_maps,
+        real_mel,
+        fake_mel,
+    ):
+        return generator_loss(
+            fake_scores,
+            real_feature_maps,
+            fake_feature_maps,
+            real_mel,
+            fake_mel,
+            self.lambda_adv,
+            self.lambda_fm,
+            self.lambda_mel,
+        )
