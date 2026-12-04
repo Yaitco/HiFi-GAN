@@ -9,7 +9,6 @@ soundfile==0.14.0
 tqdm
 matplotlib
 pandas==2.2.3
-wandb
 comet_ml
 hydra-core
 

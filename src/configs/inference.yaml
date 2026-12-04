@@ -1,14 +1,15 @@
 defaults:
-  - model: baseline
-  - metrics: example
+  - model: hifigan_v1
+  - metrics: hifigan
   - datasets: ljspeech
   - dataloader: hifigan
-  - transforms: no_transforms
+  - transforms: hifigan
+  - mel_spectrogram: default
   - _self_
 inferencer:
   device_tensors: ["audio"] # which tensors should be on device (ex. GPU)
   device: auto # device name or "auto"
-  save_path: "example" # any name here, can be a dataset name
+  save_path: "ljspeech"
   seed: 1
-  from_pretrained: "saved/model_best.pth" # path to the pretrained model
+  from_pretrained: "saved/testing/model_best.pth"
   trust_legacy_checkpoint: false # Allow pickle loading for trusted older checkpoints only

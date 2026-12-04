@@ -1,3 +1,4 @@
+import soundfile as sf
 import torch
 from tqdm.auto import tqdm
 
@@ -21,6 +22,7 @@ class Inferencer(BaseTrainer):
         device,
         dataloaders,
         save_path,
+        mel_transform,
         metrics=None,
         batch_transforms=None,
         skip_model_load=False,
@@ -36,6 +38,7 @@ class Inferencer(BaseTrainer):
                 sets of data.
             save_path (str): path to save model predictions and other
                 information.
+            mel_transform (nn.Module): waveform-to-mel transform.
             metrics (dict): dict with the definition of metrics for
                 inference (metrics[inference]). Each metric is an instance
                 of src.metrics.BaseMetric.
@@ -57,6 +60,7 @@ class Inferencer(BaseTrainer):
         self.device = device
 
         self.model = model
+        self.mel_transform = mel_transform
         self.batch_transforms = batch_transforms
 
         # define dataloaders
@@ -95,61 +99,26 @@ class Inferencer(BaseTrainer):
         return part_logs
 
     def process_batch(self, batch_idx, batch, metrics, part):
-        """
-        Run batch through the model, compute metrics, and
-        save predictions to disk.
-
-        Save directory is defined by save_path in the inference
-        config and current partition.
-
-        Args:
-            batch_idx (int): the index of the current batch.
-            batch (dict): dict-based batch containing the data from
-                the dataloader.
-            metrics (MetricTracker): MetricTracker object that computes
-                and aggregates the metrics. The metrics depend on the type
-                of the partition (train or inference).
-            part (str): name of the partition. Used to define proper saving
-                directory.
-        Returns:
-            batch (dict): dict-based batch containing the data from
-                the dataloader (possibly transformed via batch transform)
-                and model outputs.
-        """
-        batch = self.move_batch_to_device(batch)
-        batch = self.transform_batch(batch)  # transform batch on device -- faster
-
-        outputs = self.model(**batch)
-        batch.update(outputs)
+        batch = self.transform_batch(self.move_batch_to_device(batch))
+        audio = batch["audio"]
+        batch["real_mel"] = self.mel_transform(audio)
+        generated = self.model(batch["real_mel"])[..., : audio.shape[-1]]
+        batch["generated_audio"] = generated
 
         if metrics is not None:
             for met in self.metrics["inference"]:
                 metrics.update(met.name, met(**batch))
 
-        # Some saving logic. This is an example
-        # Use if you need to save predictions on disk
-
-        batch_size = batch["logits"].shape[0]
-        current_id = batch_idx * batch_size
-
-        for i in range(batch_size):
-            # clone because of
-            # https://github.com/pytorch/pytorch/issues/1995
-            logits = batch["logits"][i].clone()
-            label = batch["labels"][i].clone()
-            pred_label = logits.argmax(dim=-1)
-
-            output_id = current_id + i
-
-            output = {
-                "pred_label": pred_label,
-                "label": label,
-            }
-
-            if self.save_path is not None:
-                # you can use safetensors or other lib here
-                torch.save(output, self.save_path / part / f"output_{output_id}.pth")
-
+        if self.save_path is not None:
+            sample_rate = self.config.mel_spectrogram.sample_rate
+            for utterance_id, waveform in zip(
+                batch["utterance_id"], generated, strict=True
+            ):
+                sf.write(
+                    self.save_path / part / f"{utterance_id}.wav",
+                    waveform.squeeze(0).float().cpu().numpy(),
+                    sample_rate,
+                )
         return batch
 
     def _inference_part(self, part, dataloader):
@@ -165,8 +134,10 @@ class Inferencer(BaseTrainer):
 
         self.is_train = False
         self.model.eval()
+        self.mel_transform.eval()
 
-        self.evaluation_metrics.reset()
+        if self.evaluation_metrics is not None:
+            self.evaluation_metrics.reset()
 
         # create Save dir
         if self.save_path is not None:
@@ -185,4 +156,8 @@ class Inferencer(BaseTrainer):
                     metrics=self.evaluation_metrics,
                 )
 
-        return self.evaluation_metrics.result()
+        return (
+            self.evaluation_metrics.result()
+            if self.evaluation_metrics is not None
+            else {}
+        )

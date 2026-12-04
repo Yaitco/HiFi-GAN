@@ -1,9 +1,12 @@
 from abc import abstractmethod
+from itertools import chain, islice
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import torch
 from numpy import inf
 from omegaconf import OmegaConf
-from torch.nn.utils import clip_grad_norm_
+from torch.nn.utils import clip_grad_norm_, get_total_norm
 from tqdm.auto import tqdm
 
 from src.datasets.data_utils import inf_loop
@@ -20,16 +23,19 @@ class BaseTrainer:
         self,
         model,
         criterion,
+        mel_transform,
         metrics,
-        optimizer,
-        lr_scheduler,
+        optimizer_g,
+        optimizer_d,
+        lr_scheduler_g,
+        lr_scheduler_d,
         config,
         device,
         dataloaders,
         logger,
         writer,
         epoch_len=None,
-        skip_oom=True,
+        skip_oom=False,
         batch_transforms=None,
     ):
         """
@@ -39,15 +45,15 @@ class BaseTrainer:
             metrics (dict): dict with the definition of metrics for training
                 (metrics[train]) and inference (metrics[inference]). Each
                 metric is an instance of src.metrics.BaseMetric.
-            optimizer (Optimizer): optimizer for the model.
-            lr_scheduler (LRScheduler): learning rate scheduler for the
-                optimizer.
+            mel_transform (nn.Module): waveform-to-mel transform.
+            optimizer_g, optimizer_d: optimizers for generator and discriminators.
+            lr_scheduler_g, lr_scheduler_d: optional epoch-based schedulers.
             config (DictConfig): experiment config containing training config.
             device (str): device for tensors and model.
             dataloaders (dict[DataLoader]): dataloaders for different
                 sets of data.
             logger (Logger): logger that logs output.
-            writer (WandBWriter | CometMLWriter): experiment tracker.
+            writer (CometMLWriter | None): experiment tracker, set before training.
             epoch_len (int | None): number of steps in each epoch for
                 iteration-based training. If None, use epoch-based
                 training (len(dataloader)).
@@ -66,20 +72,45 @@ class BaseTrainer:
 
         self.logger = logger
         self.log_step = config.trainer.get("log_step", 50)
+        if self.log_step <= 0:
+            raise ValueError("log_step must be positive")
 
         self.model = model
         self.criterion = criterion
-        self.optimizer = optimizer
-        self.lr_scheduler = lr_scheduler
+
+        self.optimizer_g = optimizer_g
+        self.optimizer_d = optimizer_d
+
+        self.lr_scheduler_g = lr_scheduler_g
+        self.lr_scheduler_d = lr_scheduler_d
+
+        self.mel_transform = mel_transform
         self.batch_transforms = batch_transforms
+
+        self.params_g = [
+            p for p in self.model.generator.parameters() if p.requires_grad
+        ]
+
+        self.params_d = [
+            p
+            for p in chain(
+                self.model.mpd.parameters(),
+                self.model.msd.parameters(),
+            )
+            if p.requires_grad
+        ]
 
         # define dataloaders
         self.train_dataloader = dataloaders["train"]
+        if len(self.train_dataloader) == 0:
+            raise ValueError("The training dataloader must contain at least one batch")
         if epoch_len is None:
             # epoch-based training
             self.epoch_len = len(self.train_dataloader)
         else:
             # iteration-based training
+            if epoch_len <= 0:
+                raise ValueError("epoch_len must be positive or null")
             self.train_dataloader = inf_loop(self.train_dataloader)
             self.epoch_len = epoch_len
 
@@ -88,7 +119,7 @@ class BaseTrainer:
         }
 
         # define epochs
-        self._last_epoch = 0  # required for saving on interruption
+        self.global_step = 0
         self.start_epoch = 1
         self.epochs = self.cfg_trainer.n_epochs
 
@@ -120,14 +151,13 @@ class BaseTrainer:
         self.metrics = metrics
         self.train_metrics = MetricTracker(
             *self.config.writer.loss_names,
-            "grad_norm",
+            "grad_norm_g",
+            "grad_norm_d",
             *[m.name for m in self.metrics["train"]],
-            writer=self.writer,
         )
         self.evaluation_metrics = MetricTracker(
             *self.config.writer.loss_names,
             *[m.name for m in self.metrics["inference"]],
-            writer=self.writer,
         )
 
         # define checkpoint dir and init everything if required
@@ -136,23 +166,19 @@ class BaseTrainer:
             ROOT_PATH / config.trainer.save_dir / config.writer.run_name
         )
 
-        if config.trainer.get("resume_from") is not None:
-            resume_path = self.checkpoint_dir / config.trainer.resume_from
-            self._resume_checkpoint(resume_path)
-
-        if config.trainer.get("from_pretrained") is not None:
-            self._from_pretrained(config.trainer.get("from_pretrained"))
+        resume_from = self.cfg_trainer.get("resume_from")
+        from_pretrained = self.cfg_trainer.get("from_pretrained")
+        if resume_from is not None and from_pretrained is not None:
+            raise ValueError("Set only one of resume_from and from_pretrained")
+        if resume_from is not None:
+            self._resume_checkpoint(self.checkpoint_dir / resume_from)
+        if from_pretrained is not None:
+            self._from_pretrained(from_pretrained)
 
     def train(self):
-        """
-        Wrapper around training process to save model on keyboard interrupt.
-        """
-        try:
-            self._train_process()
-        except KeyboardInterrupt as e:
-            self.logger.info("Saving model on keyboard interrupt")
-            self._save_checkpoint(self._last_epoch, save_best=False)
-            raise e
+        if self.writer is None:
+            raise RuntimeError("Set the experiment writer before training")
+        self._train_process()
 
     def _train_process(self):
         """
@@ -164,7 +190,6 @@ class BaseTrainer:
         """
         not_improved_count = 0
         for epoch in range(self.start_epoch, self.epochs + 1):
-            self._last_epoch = epoch
             result = self._train_epoch(epoch)
 
             # save logged information into logs dict
@@ -188,97 +213,69 @@ class BaseTrainer:
                 break
 
     def _train_epoch(self, epoch):
-        """
-        Training logic for an epoch, including logging and evaluation on
-        non-train partitions.
-
-        Args:
-            epoch (int): current training epoch.
-        Returns:
-            logs (dict): logs that contain the average loss and metric in
-                this epoch.
-        """
         self.is_train = True
         self.model.train()
         self.train_metrics.reset()
-        self.writer.set_step((epoch - 1) * self.epoch_len)
-        self.writer.add_scalar("epoch", epoch)
+        self.writer.set_epoch(epoch)
+        completed_batch = False
+        steps = islice(self.train_dataloader, self.epoch_len)
         for batch_idx, batch in enumerate(
-            tqdm(self.train_dataloader, desc="train", total=self.epoch_len)
+            tqdm(steps, desc="train", total=self.epoch_len)
         ):
+            self.global_step += 1
             try:
-                batch = self.process_batch(
-                    batch,
-                    metrics=self.train_metrics,
-                )
-            except torch.cuda.OutOfMemoryError as e:
-                if self.skip_oom:
-                    self.logger.warning("OOM on batch. Skipping batch.")
-                    torch.cuda.empty_cache()  # free some memory
-                    continue
-                else:
-                    raise e
+                batch = self.process_batch(batch, metrics=self.train_metrics)
+            except torch.cuda.OutOfMemoryError:
+                if not self.skip_oom:
+                    raise
+                self.logger.warning("OOM on batch. Skipping batch.")
+                torch.cuda.empty_cache()
+                continue
 
-            self.train_metrics.update("grad_norm", self._get_grad_norm())
+            completed_batch = True
+            if batch_idx % self.log_step == 0 or batch_idx + 1 == self.epoch_len:
+                self._log_training_batch(epoch, batch_idx, self.global_step, batch)
 
-            # log current results
-            if batch_idx % self.log_step == 0:
-                self.writer.set_step((epoch - 1) * self.epoch_len + batch_idx)
-                self.logger.debug(
-                    "Train Epoch: {} {} Loss: {:.6f}".format(
-                        epoch, self._progress(batch_idx), batch["loss"].item()
-                    )
-                )
-                self.writer.add_scalar(
-                    "learning rate", self.lr_scheduler.get_last_lr()[0]
-                )
-                self._log_scalars(self.train_metrics)
-                self._log_batch(batch_idx, batch)
-                # we don't want to reset train metrics at the start of every epoch
-                # because we are interested in recent train metrics
-                last_train_metrics = self.train_metrics.result()
-                self.train_metrics.reset()
-            if batch_idx + 1 >= self.epoch_len:
-                break
+        if not completed_batch:
+            raise RuntimeError(f"No training batch completed in epoch {epoch}")
 
-        logs = last_train_metrics
-
-        # Run val/test
+        logs = self.train_metrics.result()
         for part, dataloader in self.evaluation_dataloaders.items():
-            val_logs = self._evaluation_epoch(epoch, part, dataloader)
-            logs.update(**{f"{part}_{name}": value for name, value in val_logs.items()})
+            val_logs = self._evaluation_epoch(part, dataloader)
+            logs.update({f"{part}_{name}": value for name, value in val_logs.items()})
 
+        if self.lr_scheduler_g is not None:
+            self.lr_scheduler_g.step()
+        if self.lr_scheduler_d is not None:
+            self.lr_scheduler_d.step()
         return logs
 
-    def _evaluation_epoch(self, epoch, part, dataloader):
-        """
-        Evaluate model on the partition after training for an epoch.
+    def _log_training_batch(self, epoch, batch_idx, step, batch):
+        self.writer.set_step(step)
+        self.logger.debug(
+            "Train Epoch: %s %s Loss: %.6f",
+            epoch,
+            self._progress(batch_idx),
+            batch["loss"].item(),
+        )
+        self.writer.add_scalar("lr_g", self.optimizer_g.param_groups[0]["lr"])
+        self.writer.add_scalar("lr_d", self.optimizer_d.param_groups[0]["lr"])
+        self._log_scalars(self.train_metrics)
+        self._log_batch(batch_idx, batch)
 
-        Args:
-            epoch (int): current training epoch.
-            part (str): partition to evaluate on
-            dataloader (DataLoader): dataloader for the partition.
-        Returns:
-            logs (dict): logs that contain the information about evaluation.
-        """
+    def _evaluation_epoch(self, part, dataloader):
         self.is_train = False
         self.model.eval()
         self.evaluation_metrics.reset()
+        if not len(dataloader):
+            return {}
+
         with torch.no_grad():
-            for batch_idx, batch in tqdm(
-                enumerate(dataloader),
-                desc=part,
-                total=len(dataloader),
-            ):
-                batch = self.process_batch(
-                    batch,
-                    metrics=self.evaluation_metrics,
-                )
-            self.writer.set_step(epoch * self.epoch_len, part)
+            for batch_idx, batch in enumerate(tqdm(dataloader, desc=part)):
+                batch = self.process_batch(batch, metrics=self.evaluation_metrics)
+            self.writer.set_step(self.global_step, part)
             self._log_scalars(self.evaluation_metrics)
-            self._log_batch(
-                batch_idx, batch, part
-            )  # log only the last batch during inference
+            self._log_batch(batch_idx, batch, part)
 
         return self.evaluation_metrics.result()
 
@@ -374,35 +371,16 @@ class BaseTrainer:
                 )
         return batch
 
-    def _clip_grad_norm(self):
-        """
-        Clips the gradient norm by the value defined in
-        config.trainer.max_grad_norm
-        """
-        if self.config["trainer"].get("max_grad_norm", None) is not None:
-            clip_grad_norm_(
-                self.model.parameters(), self.config["trainer"]["max_grad_norm"]
-            )
+    def _clip_grad_norm(self, parameters, max_grad_norm):
+        if max_grad_norm is not None:
+            clip_grad_norm_(parameters, max_grad_norm)
 
     @torch.no_grad()
-    def _get_grad_norm(self, norm_type=2):
-        """
-        Calculates the gradient norm for logging.
-
-        Args:
-            norm_type (float | str | None): the order of the norm.
-        Returns:
-            total_norm (float): the calculated norm.
-        """
-        parameters = self.model.parameters()
+    def _get_grad_norm(self, parameters, norm_type=2):
         if isinstance(parameters, torch.Tensor):
             parameters = [parameters]
-        parameters = [p for p in parameters if p.grad is not None]
-        total_norm = torch.norm(
-            torch.stack([torch.norm(p.grad.detach(), norm_type) for p in parameters]),
-            norm_type,
-        )
-        return total_norm.item()
+        gradients = [p.grad.detach() for p in parameters if p.grad is not None]
+        return get_total_norm(gradients, norm_type).item() if gradients else 0.0
 
     def _progress(self, batch_idx):
         """
@@ -467,24 +445,49 @@ class BaseTrainer:
         state = {
             "arch": arch,
             "epoch": epoch,
+            "global_step": self.global_step,
             "state_dict": self.model.state_dict(),
-            "optimizer": self.optimizer.state_dict(),
-            "lr_scheduler": self.lr_scheduler.state_dict(),
+            "optimizer_g": self.optimizer_g.state_dict(),
+            "optimizer_d": self.optimizer_d.state_dict(),
+            "lr_scheduler_g": (
+                self.lr_scheduler_g.state_dict()
+                if self.lr_scheduler_g is not None
+                else None
+            ),
+            "lr_scheduler_d": (
+                self.lr_scheduler_d.state_dict()
+                if self.lr_scheduler_d is not None
+                else None
+            ),
             "monitor_best": self.mnt_best,
             "config": OmegaConf.to_container(self.config, resolve=False),
         }
-        filename = str(self.checkpoint_dir / f"checkpoint-epoch{epoch}.pth")
+        filename = self.checkpoint_dir / f"checkpoint-epoch{epoch}.pth"
         if not (only_best and save_best):
-            torch.save(state, filename)
+            self._write_checkpoint(state, filename)
             if self.config.writer.log_checkpoints:
-                self.writer.add_checkpoint(filename, str(self.checkpoint_dir.parent))
+                self.writer.add_checkpoint(
+                    str(filename), str(self.checkpoint_dir.parent)
+                )
             self.logger.info(f"Saving checkpoint: {filename} ...")
         if save_best:
-            best_path = str(self.checkpoint_dir / "model_best.pth")
-            torch.save(state, best_path)
+            best_path = self.checkpoint_dir / "model_best.pth"
+            self._write_checkpoint(state, best_path)
             if self.config.writer.log_checkpoints:
-                self.writer.add_checkpoint(best_path, str(self.checkpoint_dir.parent))
+                self.writer.add_checkpoint(
+                    str(best_path), str(self.checkpoint_dir.parent)
+                )
             self.logger.info("Saving current best: model_best.pth ...")
+
+    @staticmethod
+    def _write_checkpoint(state, path):
+        with NamedTemporaryFile(dir=path.parent, delete=False) as file:
+            temporary_path = Path(file.name)
+        try:
+            torch.save(state, temporary_path)
+            temporary_path.replace(path)
+        finally:
+            temporary_path.unlink(missing_ok=True)
 
     def _resume_checkpoint(self, resume_path):
         """
@@ -501,31 +504,68 @@ class BaseTrainer:
         resume_path = str(resume_path)
         self.logger.info(f"Loading checkpoint: {resume_path} ...")
         checkpoint = self._load_checkpoint(resume_path)
+        required = {
+            "epoch",
+            "monitor_best",
+            "config",
+            "state_dict",
+            "optimizer_g",
+            "optimizer_d",
+            "lr_scheduler_g",
+            "lr_scheduler_d",
+        }
+        missing = required.difference(checkpoint)
+        if missing:
+            raise ValueError(
+                f"Incomplete HiFiGAN checkpoint: missing {', '.join(sorted(missing))}"
+            )
         checkpoint_config = OmegaConf.create(checkpoint["config"])
+        for section in ("model", "optimizer", "lr_scheduler"):
+            saved = checkpoint_config.get(section)
+            current = self.config.get(section)
+            saved = (
+                OmegaConf.to_container(saved, resolve=True)
+                if saved is not None
+                else None
+            )
+            current = (
+                OmegaConf.to_container(current, resolve=True)
+                if current is not None
+                else None
+            )
+            if saved != current:
+                raise ValueError(
+                    f"Cannot resume with a different {section} configuration"
+                )
+
+        schedulers = {
+            "lr_scheduler_g": self.lr_scheduler_g,
+            "lr_scheduler_d": self.lr_scheduler_d,
+        }
+        for key, scheduler in schedulers.items():
+            if (scheduler is None) != (checkpoint[key] is None):
+                raise ValueError(f"Cannot resume with a different {key} configuration")
+            if (
+                scheduler is not None
+                and not scheduler.state_dict().keys() <= checkpoint[key].keys()
+            ):
+                raise ValueError(
+                    f"Incomplete HiFiGAN checkpoint: missing state in {key}"
+                )
+
+        self.model.load_state_dict(checkpoint["state_dict"])
+        self.optimizer_g.load_state_dict(checkpoint["optimizer_g"])
+        self.optimizer_d.load_state_dict(checkpoint["optimizer_d"])
+        for key, scheduler in schedulers.items():
+            if scheduler is not None:
+                scheduler.load_state_dict(checkpoint[key])
+
         self.start_epoch = checkpoint["epoch"] + 1
         self.mnt_best = checkpoint["monitor_best"]
-
-        # load architecture params from checkpoint.
-        if checkpoint_config["model"] != self.config["model"]:
-            self.logger.warning(
-                "Warning: Architecture configuration given in the config file is different from that "
-                "of the checkpoint. This may yield an exception when state_dict is loaded."
-            )
-        self.model.load_state_dict(checkpoint["state_dict"])
-
-        # load optimizer state from checkpoint only when optimizer type is not changed.
-        if (
-            checkpoint_config["optimizer"] != self.config["optimizer"]
-            or checkpoint_config["lr_scheduler"] != self.config["lr_scheduler"]
-        ):
-            self.logger.warning(
-                "Warning: Optimizer or lr_scheduler given in the config file is different "
-                "from that of the checkpoint. Optimizer and scheduler parameters "
-                "are not resumed."
-            )
-        else:
-            self.optimizer.load_state_dict(checkpoint["optimizer"])
-            self.lr_scheduler.load_state_dict(checkpoint["lr_scheduler"])
+        previous_epoch_len = OmegaConf.select(checkpoint_config, "trainer.epoch_len")
+        self.global_step = checkpoint.get(
+            "global_step", checkpoint["epoch"] * (previous_epoch_len or self.epoch_len)
+        )
 
         self.logger.info(
             f"Checkpoint loaded. Resume training from epoch {self.start_epoch}"

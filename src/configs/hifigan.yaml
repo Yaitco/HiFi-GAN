@@ -1,6 +1,7 @@
 defaults:
   - model: hifigan_v1
-  - writer: wandb
+  - writer: cometml
+  - metrics: hifigan
   - datasets: ljspeech
   - dataloader: hifigan
   - transforms: hifigan
@@ -9,3 +10,22 @@ defaults:
   - lr_scheduler: hifigan
   - loss_function: hifigan
   - _self_
+
+trainer:
+  log_step: 50
+  n_epochs: 100
+  epoch_len: 500
+  device_tensors: ["audio"]
+  resume_from: null
+  from_pretrained: null
+  trust_legacy_checkpoint: false
+  device: auto
+  override: false
+  monitor: "min val_loss"
+  save_period: 5
+  early_stop: ${trainer.n_epochs}
+  save_dir: saved
+  seed: 1
+  max_grad_norm_g: null
+  max_grad_norm_d: null
+  skip_oom: false

@@ -1,4 +1,7 @@
 from datetime import datetime
+from os import getenv
+from pathlib import Path
+from tempfile import mkdtemp
 
 import numpy as np
 import pandas as pd
@@ -23,7 +26,7 @@ class CometMLWriter:
         **kwargs,
     ):
         """
-        API key is expected to be provided by the user in the terminal.
+        Online mode uses the API key from the Comet environment or configuration.
 
         Args:
             logger (Logger): logger that logs output.
@@ -37,75 +40,75 @@ class CometMLWriter:
             mode (str): if online, log data to the remote server. If
                 offline, log locally.
         """
+        import comet_ml
+
+        if mode not in {"online", "offline"}:
+            raise ValueError(f"Unknown Comet ML mode: {mode}")
+
+        offline_directory = kwargs.get("offline_directory")
+        if mode == "offline":
+            archive_dir = Path(
+                offline_directory or getenv("COMET_OFFLINE_DIRECTORY", ".cometml-runs")
+            )
+            archive_dir.mkdir(parents=True, exist_ok=True)
+            # Resumed runs share a Comet key. Keep each session's archive independent.
+            offline_directory = mkdtemp(prefix="run-", dir=archive_dir)
+
+        self.exp = comet_ml.start(
+            project_name=project_name,
+            workspace=workspace,
+            experiment_key=run_id,
+            online=mode == "online",
+            mode=(
+                "get"
+                if mode == "online" and project_config["trainer"].get("resume_from")
+                else None
+            ),
+            experiment_config=comet_ml.ExperimentConfig(
+                name=run_name,
+                offline_directory=offline_directory,
+                log_code=kwargs.get("log_code", False),
+                log_graph=kwargs.get("log_graph", False),
+                auto_metric_logging=kwargs.get("auto_metric_logging", False),
+                auto_param_logging=kwargs.get("auto_param_logging", False),
+                parse_args=False,
+            ),
+        )
+        self.run_id = self.exp.get_key()
         try:
-            import comet_ml
-
-            comet_ml.login()
-
-            self.run_id = run_id
-
-            resume = False
-            if project_config["trainer"].get("resume_from") is not None:
-                resume = True
-
-            if resume:
-                if mode == "offline":
-                    exp_class = comet_ml.ExistingOfflineExperiment
-                else:
-                    exp_class = comet_ml.ExistingExperiment
-
-                self.exp = exp_class(experiment_key=self.run_id)
-            else:
-                if mode == "offline":
-                    exp_class = comet_ml.OfflineExperiment
-                else:
-                    exp_class = comet_ml.Experiment
-
-                self.exp = exp_class(
-                    project_name=project_name,
-                    workspace=workspace,
-                    experiment_key=self.run_id,
-                    log_code=kwargs.get("log_code", False),
-                    log_graph=kwargs.get("log_graph", False),
-                    auto_metric_logging=kwargs.get("auto_metric_logging", False),
-                    auto_param_logging=kwargs.get("auto_param_logging", False),
-                )
+            if run_name is not None:
                 self.exp.set_name(run_name)
-                self.exp.log_parameters(parameters=project_config)
-
-            self.comel_ml = comet_ml
-
-        except ImportError:
-            logger.warning("For use comet_ml install it via \n\t pip install comet_ml")
+            self.exp.log_parameters(project_config)
+        except Exception:
+            self.close()
+            raise
 
         self.step = 0
-        # the mode is usually equal to the current partition name
-        # used to separate Partition1 and Partition2 metrics
-        self.mode = ""
+        self.mode = "train"
         self.timer = datetime.now()
 
+    def set_epoch(self, epoch):
+        self.exp.set_epoch(epoch)
+
     def set_step(self, step, mode="train"):
-        """
-        Define current step and mode for the tracker.
+        now = datetime.now()
+        elapsed = (now - self.timer).total_seconds()
+        previous_step, previous_mode = self.step, self.mode
 
-        Calculates the difference between method calls to monitor
-        training/evaluation speed.
-
-        Args:
-            step (int): current step.
-            mode (str): current mode (partition name).
-        """
-        self.mode = mode
-        previous_step = self.step
         self.step = step
-        if step == 0:
-            self.timer = datetime.now()
-        else:
-            duration = datetime.now() - self.timer
-            self.add_scalar(
-                "steps_per_sec", (self.step - previous_step) / duration.total_seconds()
-            )
-            self.timer = datetime.now()
+        self.mode = mode
+        self.timer = now
+        self.exp.set_step(step)
+        if (
+            mode == previous_mode == "train"
+            and previous_step
+            and step > previous_step
+            and elapsed > 0
+        ):
+            self.add_scalar("steps_per_sec", (step - previous_step) / elapsed)
+
+    def close(self):
+        self.exp.end()
 
     def _object_name(self, object_name):
         """
@@ -189,13 +192,21 @@ class CometMLWriter:
             audio (Path | ndarray): audio in the CometML-friendly format.
             sample_rate (int): audio sample rate.
         """
-        audio = audio.detach().cpu().numpy().T
+        audio = audio.detach().float().cpu().numpy().T
+        audio = (np.clip(audio, -1.0, 1.0) * 32767).astype(np.int16)
         self.exp.log_audio(
-            file_name=self._object_name(audio_name),
+            file_name=self._object_name(audio_name) + ".wav",
             audio_data=audio,
+            normalize_data="OFF",
             sample_rate=sample_rate,
             step=self.step,
         )
+
+    def add_mel_spectrogram(self, name, mel):
+        image = mel.detach().float().cpu()
+        span = (image.max() - image.min()).clamp_min(1e-8)
+        image = ((image - image.min()) / span * 255).numpy().astype(np.uint8)
+        self.add_image(name, np.flipud(image).copy())
 
     def add_text(self, text_name, text):
         """

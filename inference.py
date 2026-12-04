@@ -35,6 +35,7 @@ def main(config):
 
     # build model architecture, then print to console
     model = instantiate(config.model).to(device)
+    mel_transform = instantiate(config.mel_spectrogram).to(device)
     print(model)
 
     # get metrics
@@ -51,6 +52,7 @@ def main(config):
         dataloaders=dataloaders,
         batch_transforms=batch_transforms,
         save_path=save_path,
+        mel_transform=mel_transform,
         metrics=metrics,
         skip_model_load=False,
     )

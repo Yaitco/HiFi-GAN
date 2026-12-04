@@ -57,6 +57,7 @@ class HiFiGANLoss(nn.Module):
         lambda_fm: float = 2.0,
         lambda_mel: float = 45.0,
     ):
+        super().__init__()
         self.lambda_adv = lambda_adv
         self.lambda_fm = lambda_fm
         self.lambda_mel = lambda_mel
