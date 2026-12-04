@@ -61,7 +61,7 @@ class CometMLWriter:
             online=mode == "online",
             mode=(
                 "get"
-                if mode == "online" and project_config["trainer"].get("resume_from")
+                if mode == "online" and project_config.get("trainer", {}).get("resume_from")
                 else None
             ),
             experiment_config=comet_ml.ExperimentConfig(

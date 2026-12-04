@@ -1,5 +1,6 @@
 from abc import abstractmethod
 from itertools import chain, islice
+from math import isnan
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -157,7 +158,7 @@ class BaseTrainer:
         )
         self.evaluation_metrics = MetricTracker(
             *self.config.writer.loss_names,
-            *[m.name for m in self.metrics["inference"]],
+            quality_names=[m.name for m in self.metrics["inference"]],
         )
 
         # define checkpoint dir and init everything if required
@@ -427,8 +428,10 @@ class BaseTrainer:
         """
         if self.writer is None:
             return
-        for metric_name in metric_tracker.keys():
-            self.writer.add_scalar(f"{metric_name}", metric_tracker.avg(metric_name))
+        for name, value in metric_tracker.result().items():
+            if name in metric_tracker.quality_names and isnan(value):
+                continue
+            self.writer.add_scalar(name, value)
 
     def _save_checkpoint(self, epoch, save_best=False, only_best=False):
         """

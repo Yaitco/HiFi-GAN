@@ -7,6 +7,7 @@ defaults:
   - transforms: hifigan
   - mel_spectrogram: default
   - optimizer: hifigan
+  - optimization: default
   - lr_scheduler: hifigan
   - loss_function: hifigan
   - _self_

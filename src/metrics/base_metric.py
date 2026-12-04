@@ -6,6 +6,8 @@ class BaseMetric:
     Base class for all metrics
     """
 
+    requires_reference = True
+
     def __init__(self, name=None, *args, **kwargs):
         """
         Args:
@@ -20,3 +22,7 @@ class BaseMetric:
         Can use external functions (like TorchMetrics) or custom ones.
         """
         raise NotImplementedError()
+
+
+class InvalidAudio(ValueError):
+    """A record cannot be scored by this metric."""

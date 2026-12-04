@@ -1,2 +1,27 @@
 train: []
-inference: []
+inference:
+  _target_: src.metrics.quality.selected_metrics
+  _recursive_: false
+  utmos:
+    enabled: false
+    metric:
+      _target_: src.metrics.UTMOSMetric
+      sample_rate: ${mel_spectrogram.sample_rate}
+      device: auto
+  stoi:
+    enabled: false
+    metric:
+      _target_: src.metrics.STOIMetric
+      sample_rate: ${mel_spectrogram.sample_rate}
+  pesq:
+    enabled: false
+    metric:
+      _target_: src.metrics.PESQMetric
+      sample_rate: ${mel_spectrogram.sample_rate}
+  lsd:
+    enabled: false
+    metric:
+      _target_: src.metrics.LSDMetric
+      n_fft: ${mel_spectrogram.n_fft}
+      hop_length: ${mel_spectrogram.hop_length}
+      win_length: ${mel_spectrogram.win_length}

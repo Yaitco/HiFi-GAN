@@ -1,5 +1,8 @@
+from contextlib import nullcontext
+
 import torch
 
+from src.metrics.quality import update_quality
 from src.metrics.tracker import MetricTracker
 from src.trainer.base_trainer import BaseTrainer
 
@@ -9,7 +12,59 @@ class Trainer(BaseTrainer):
     Trainer class. Defines the logic of batch logging and processing.
     """
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        optimization = self.config.get("optimization")
+        self.amp_enabled = bool(optimization and optimization.amp.enabled)
+        self.compile_enabled = bool(optimization and optimization.compile.enabled)
+        device = torch.device(self.device)
+        if self.amp_enabled:
+            if optimization.amp.dtype != "bfloat16" or device.type != "cuda":
+                raise ValueError("AMP training requires CUDA and dtype=bfloat16")
+            with torch.cuda.device(device):
+                if not torch.cuda.is_bf16_supported(including_emulation=False):
+                    raise ValueError("Selected GPU lacks native BF16 support")
+
+        self.compiled_generate = None
+        self.compiled_discriminate = None
+        if self.compile_enabled:
+            from torch._dynamo import config as dynamo_config
+
+            if dynamo_config.disable:
+                raise ValueError("torch.compile was requested but Dynamo is disabled")
+            options = optimization.compile
+            if not (options.generator or options.discriminators):
+                raise ValueError("Select a component for torch.compile")
+            if options.backend == "eager":
+                raise ValueError("The eager backend does not compile training kernels")
+            settings = {k: options[k] for k in ("backend", "mode", "dynamic", "fullgraph")}
+            if options.generator:
+                self.compiled_generate = torch.compile(self.model, **settings)
+            if options.discriminators:
+                self.compiled_discriminate = torch.compile(self.model.discriminate, **settings)
+
+    def _forward(self, function, tensor):
+        context = (
+            torch.autocast("cuda", dtype=torch.bfloat16)
+            if self.is_train and self.amp_enabled else nullcontext()
+        )
+        with context:
+            return function(tensor)
+
     def process_batch(self, batch, metrics: MetricTracker):
+        if self.is_train and self.compile_enabled:
+            from torch._dynamo import config as dynamo_config
+            from torch._functorch import config as functorch_config
+
+            # Cover lazy AOT tracing, guard misses and both backwards.
+            with (
+                functorch_config.patch(backward_pass_autocast="off"),
+                dynamo_config.patch(suppress_errors=False, fail_on_recompile_limit_hit=True),
+            ):
+                return self._process_batch(batch, metrics)
+        return self._process_batch(batch, metrics)
+
+    def _process_batch(self, batch, metrics: MetricTracker):
         """Process a train or evaluation batch and update its metric tracker.
 
         Return the batch with its scalar loss. Training steps can record
@@ -18,20 +73,25 @@ class Trainer(BaseTrainer):
         batch = self.move_batch_to_device(batch)
         batch = self.transform_batch(batch)
 
-        model = self.model
-
-        audio = batch['audio']
+        generate = self.model
+        discriminate = self.model.discriminate
+        if self.is_train:
+            if self.compiled_generate is not None:
+                generate = self.compiled_generate
+            if self.compiled_discriminate is not None:
+                discriminate = self.compiled_discriminate
+        audio = batch["audio"].float()
         with torch.no_grad():
             real_mel = self.mel_transform(audio)
 
-        fake_audio = model(real_mel)
+        fake_audio = self._forward(generate, real_mel).float()
         fake_audio = fake_audio[..., :audio.shape[-1]]
         real_audio = audio.unsqueeze(1)
 
         if self.is_train:
             self.optimizer_d.zero_grad(set_to_none=True)
-            real_scores, _ = model.discriminate(real_audio)
-            fake_scores, _ = model.discriminate(fake_audio.detach())
+            real_scores, _ = self._forward(discriminate, real_audio)
+            fake_scores, _ = self._forward(discriminate, fake_audio.detach())
 
             loss_d = self.criterion.discriminator_loss(
                 real_scores,
@@ -51,8 +111,8 @@ class Trainer(BaseTrainer):
                 self.optimizer_g.zero_grad(set_to_none=True)
 
                 with torch.no_grad():
-                    _, real_feature_maps = model.discriminate(real_audio)
-                fake_scores, fake_feature_maps = model.discriminate(fake_audio)
+                    _, real_feature_maps = self._forward(discriminate, real_audio)
+                fake_scores, fake_feature_maps = self._forward(discriminate, fake_audio)
 
                 fake_mel = self.mel_transform(fake_audio.squeeze(1))
 
@@ -74,8 +134,8 @@ class Trainer(BaseTrainer):
                     p.requires_grad_(True)
 
         else:
-            real_scores, real_feature_maps = model.discriminate(real_audio)
-            fake_scores, fake_feature_maps = model.discriminate(fake_audio)
+            real_scores, real_feature_maps = self._forward(discriminate, real_audio)
+            fake_scores, fake_feature_maps = self._forward(discriminate, fake_audio)
 
             loss_d = self.criterion.discriminator_loss(
                 real_scores,
@@ -109,6 +169,8 @@ class Trainer(BaseTrainer):
         if self.is_train:
             metrics.update("grad_norm_g", grad_norm_g)
             metrics.update("grad_norm_d", grad_norm_d)
+        else:
+            update_quality(self.metrics["inference"], batch, metrics)
 
         return batch
 

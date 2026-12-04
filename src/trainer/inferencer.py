@@ -2,6 +2,7 @@ import soundfile as sf
 import torch
 from tqdm.auto import tqdm
 
+from src.metrics.quality import update_quality
 from src.metrics.tracker import MetricTracker
 from src.trainer.base_trainer import BaseTrainer
 
@@ -59,6 +60,7 @@ class Inferencer(BaseTrainer):
 
         self.device = device
 
+        self.writer = None
         self.model = model
         self.mel_transform = mel_transform
         self.batch_transforms = batch_transforms
@@ -74,7 +76,7 @@ class Inferencer(BaseTrainer):
         self.metrics = metrics
         if self.metrics is not None:
             self.evaluation_metrics = MetricTracker(
-                *[m.name for m in self.metrics["inference"]],
+                quality_names=[m.name for m in self.metrics["inference"]],
                 writer=None,
             )
         else:
@@ -99,15 +101,19 @@ class Inferencer(BaseTrainer):
         return part_logs
 
     def process_batch(self, batch_idx, batch, metrics, part):
-        batch = self.transform_batch(self.move_batch_to_device(batch))
-        audio = batch["audio"]
-        batch["real_mel"] = self.mel_transform(audio)
-        generated = self.model(batch["real_mel"])[..., : audio.shape[-1]]
+        if "audio" in batch:
+            batch = self.transform_batch(self.move_batch_to_device(batch))
+            batch["real_mel"] = self.mel_transform(batch["audio"])
+        else:
+            batch["real_mel"] = batch["real_mel"].to(self.device, dtype=torch.float32)
+        generated = self.model(batch["real_mel"])
+        if "audio" in batch:
+            generated = generated[..., :batch["audio"].size(-1)]
         batch["generated_audio"] = generated
+        batch["fake_audio"] = generated.squeeze(1)
 
         if metrics is not None:
-            for met in self.metrics["inference"]:
-                metrics.update(met.name, met(**batch))
+            update_quality(self.metrics["inference"], batch, metrics)
 
         if self.save_path is not None:
             sample_rate = self.config.mel_spectrogram.sample_rate
@@ -156,6 +162,9 @@ class Inferencer(BaseTrainer):
                     metrics=self.evaluation_metrics,
                 )
 
+        if self.writer is not None and self.evaluation_metrics is not None:
+            self.writer.set_step(0, part)
+            self._log_scalars(self.evaluation_metrics)
         return (
             self.evaluation_metrics.result()
             if self.evaluation_metrics is not None

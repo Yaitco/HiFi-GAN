@@ -1,0 +1,11 @@
+amp:
+  enabled: false
+  dtype: bfloat16
+compile:
+  enabled: false
+  generator: true
+  discriminators: true
+  backend: inductor
+  mode: default
+  dynamic: false
+  fullgraph: false

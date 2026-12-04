@@ -1,0 +1,6 @@
+# Sample rate of the vocoder used to create the supplied log-mels.
+train:
+  sample_rate: 22050
+test:
+  _target_: src.datasets.mel_files.MelFiles
+  root: ???

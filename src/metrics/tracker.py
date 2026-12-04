@@ -6,7 +6,7 @@ class MetricTracker:
     Class to aggregate metrics from many batches.
     """
 
-    def __init__(self, *keys, writer=None):
+    def __init__(self, *keys, writer=None, quality_names=()):
         """
         Args:
             *keys (list[str]): list (as positional arguments) of metric
@@ -15,8 +15,11 @@ class MetricTracker:
                 Not used in this code version. Can be used to log metrics
                 from each batch.
         """
+        self.quality_names = tuple(quality_names)
         self.writer = writer
-        self._data = pd.DataFrame(index=keys, columns=["total", "counts", "average"])
+        self._data = pd.DataFrame(
+            index=(*keys, *self.quality_names), columns=["total", "counts", "average"]
+        )
         self.reset()
 
     def reset(self):
@@ -24,6 +27,12 @@ class MetricTracker:
         Reset all metrics after epoch end.
         """
         self._data.loc[:, :] = 0
+        self.skipped = dict.fromkeys(self.quality_names, 0)
+        for key in self.quality_names:
+            self._data.loc[key, "average"] = float("nan")
+
+    def skip(self, key):
+        self.skipped[key] += 1
 
     def update(self, key, value, n=1):
         """
@@ -59,7 +68,11 @@ class MetricTracker:
             average_metrics (dict): dict, containing average metrics
                 for each metric name.
         """
-        return dict(self._data.average)
+        result = dict(self._data.average)
+        for key in self.quality_names:
+            result[f"{key}_valid"] = int(self._data.loc[key, "counts"])
+            result[f"{key}_skipped"] = self.skipped[key]
+        return result
 
     def keys(self):
         """

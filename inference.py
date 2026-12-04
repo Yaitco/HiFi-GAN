@@ -1,8 +1,11 @@
+import logging
+import math
 import warnings
 
 import hydra
 import torch
 from hydra.utils import instantiate
+from omegaconf import OmegaConf
 
 from src.datasets.data_utils import get_dataloaders
 from src.trainer import Inferencer
@@ -57,12 +60,23 @@ def main(config):
         skip_model_load=False,
     )
 
-    logs = inferencer.run_inference()
+    if config.get("writer") is not None:
+        inferencer.writer = instantiate(
+            config.writer,
+            logging.getLogger(__name__),
+            OmegaConf.to_container(config, resolve=True),
+        )
+    try:
+        logs = inferencer.run_inference()
+    finally:
+        if inferencer.writer is not None:
+            inferencer.writer.close()
 
     for part in logs.keys():
         for key, value in logs[part].items():
             full_key = part + "_" + key
-            print(f"    {full_key:15s}: {value}")
+            display = "unavailable" if math.isnan(value) else value
+            print(f"    {full_key:15s}: {display}")
 
 
 if __name__ == "__main__":

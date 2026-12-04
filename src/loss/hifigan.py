@@ -5,22 +5,22 @@ import torch.nn.functional as F
 def discriminator_loss(real_scores, fake_scores):
     losses = []
     for real_score, fake_score in zip(real_scores, fake_scores):
-        real_loss = ((real_score - 1) ** 2).mean()
-        fake_loss = (fake_score ** 2).mean()
+        real_loss = ((real_score.float() - 1) ** 2).mean()
+        fake_loss = (fake_score.float() ** 2).mean()
         loss = real_loss + fake_loss
         losses.append(loss)
 
     return sum(losses)
 
 def generator_adversarial_loss(fake_scores):
-    return sum(((fake_score - 1) ** 2).mean() for fake_score in fake_scores)
+    return sum(((fake_score.float() - 1) ** 2).mean() for fake_score in fake_scores)
 
 def feature_matching_loss(
     real_feature_maps,
     fake_feature_maps,
 ):
     return sum(
-        F.l1_loss(fake_fm, real_fm.detach())
+        F.l1_loss(fake_fm.float(), real_fm.detach().float())
         for real_fms, fake_fms in zip(real_feature_maps, fake_feature_maps)
         for real_fm, fake_fm in zip(real_fms, fake_fms)
     )

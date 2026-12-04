@@ -2,6 +2,11 @@ import torch
 
 
 def collate_fn(dataset_items: list[dict]):
+    if "audio" not in dataset_items[0]:
+        return {
+            "real_mel": torch.stack([item["real_mel"] for item in dataset_items]),
+            "utterance_id": [item["utterance_id"] for item in dataset_items],
+        }
     result_batch = {}
 
     result_batch["audio"] = torch.stack(
