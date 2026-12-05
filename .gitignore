@@ -104,6 +104,7 @@ ENV/
 data/
 input/
 saved/
+pretrained_models/
 wandb/
 .cometml-runs/
 outputs/

@@ -1,0 +1,23 @@
+defaults:
+  - model: hifigan_v1
+  - acoustic_model: tacotron2
+  - datasets: custom_dir
+  - mel_spectrogram: default
+  - _self_
+
+checkpoint_path: saved/hifigan-v1-final/model_best.pth
+output_dir: outputs/synthesis
+
+text: null
+utterance_id: generated
+
+device: auto
+sample_rate: 22050
+seed: 42
+
+mel_spectrogram:
+  sample_rate: ${sample_rate}
+
+text_processing:
+  split_sentences: true
+  pause_duration: 0.2
