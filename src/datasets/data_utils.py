@@ -65,12 +65,18 @@ def get_dataloaders(config, device, *, include_train=True):
 
     # dataloaders init
     dataloaders = {}
+    section = config.get("trainer" if include_train else "inferencer", {})
+    eval_parts = section.get("eval_partitions")
+    if eval_parts is not None and set(eval_parts) - (set(config.datasets) - {"train"}):
+        raise ValueError(f"Unknown evaluation partition in {eval_parts}")
     for dataset_partition, dataset_config in config.datasets.items():
         if dataset_partition == "train":
             if not include_train:
                 continue
             loader_config = config.dataloader.train
         else:
+            if eval_parts is not None and dataset_partition not in eval_parts:
+                continue
             loader_config = config.dataloader.inference
             assert loader_config.batch_size == 1, (
                 f"Inference batch size must be 1 for variable-length audio "

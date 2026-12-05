@@ -170,7 +170,8 @@ class Trainer(BaseTrainer):
             metrics.update("grad_norm_g", grad_norm_g)
             metrics.update("grad_norm_d", grad_norm_d)
         else:
-            update_quality(self.metrics["inference"], batch, metrics)
+            active = [m for m in self.metrics["inference"] if m.name in metrics.quality_names]
+            update_quality(active, batch, metrics)
 
         return batch
 

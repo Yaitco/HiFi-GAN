@@ -5,6 +5,7 @@ from tempfile import mkdtemp
 
 import numpy as np
 import pandas as pd
+from PIL import Image
 
 
 class CometMLWriter:
@@ -84,11 +85,13 @@ class CometMLWriter:
             raise
 
         self.step = 0
+        self.epoch = None
         self.mode = "train"
         self.timer = datetime.now()
 
     def set_epoch(self, epoch):
         self.exp.set_epoch(epoch)
+        self.epoch = epoch
 
     def set_step(self, step, mode="train"):
         now = datetime.now()
@@ -153,6 +156,7 @@ class CometMLWriter:
                 self._object_name(scalar_name): scalar,
             },
             step=self.step,
+            epoch=self.epoch,
         )
 
     def add_scalars(self, scalars):
@@ -168,6 +172,7 @@ class CometMLWriter:
                 for scalar_name, scalar in scalars.items()
             },
             step=self.step,
+            epoch=self.epoch,
         )
 
     def add_image(self, image_name, image):
@@ -180,7 +185,10 @@ class CometMLWriter:
                 in the CometML-friendly format.
         """
         self.exp.log_image(
-            image_data=image, name=self._object_name(image_name), step=self.step
+            image_data=image,
+            name=self._object_name(image_name),
+            step=self.step,
+            metadata={"epoch": self.epoch} if self.epoch is not None else None,
         )
 
     def add_audio(self, audio_name, audio, sample_rate=None):
@@ -200,13 +208,14 @@ class CometMLWriter:
             normalize_data="OFF",
             sample_rate=sample_rate,
             step=self.step,
+            metadata={"epoch": self.epoch} if self.epoch is not None else None,
         )
 
     def add_mel_spectrogram(self, name, mel):
         image = mel.detach().float().cpu()
         span = (image.max() - image.min()).clamp_min(1e-8)
         image = ((image - image.min()) / span * 255).numpy().astype(np.uint8)
-        self.add_image(name, np.flipud(image).copy())
+        self.add_image(name, Image.fromarray(np.flipud(image)))
 
     def add_text(self, text_name, text):
         """
@@ -240,7 +249,10 @@ class CometMLWriter:
         #     np_hist = np.histogram(values_for_hist, bins=512)
 
         self.exp.log_histogram_3d(
-            values=values_for_hist, name=self._object_name(hist_name), step=self.step
+            values=values_for_hist,
+            name=self._object_name(hist_name),
+            step=self.step,
+            epoch=self.epoch,
         )
 
     def add_table(self, table_name, table: pd.DataFrame):

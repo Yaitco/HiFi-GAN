@@ -1,8 +1,9 @@
 from abc import abstractmethod
+from contextlib import nullcontext
 from itertools import chain, islice
 from math import isnan
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 import torch
 from numpy import inf
@@ -149,6 +150,10 @@ class BaseTrainer:
         self.writer = writer
 
         # define metrics
+        self.metric_periods = self.cfg_trainer.get("metric_periods", {})
+        for name, period in self.metric_periods.items():
+            if type(period) is not int or period < 1:
+                raise ValueError(f"Metric period for {name} must be a positive integer")
         self.metrics = metrics
         self.train_metrics = MetricTracker(
             *self.config.writer.loss_names,
@@ -207,8 +212,14 @@ class BaseTrainer:
                 logs, not_improved_count
             )
 
-            if epoch % self.save_period == 0 or best:
-                self._save_checkpoint(epoch, save_best=best, only_best=True)
+            periodic = epoch % self.save_period == 0
+            final = self.cfg_trainer.get("save_final", False) and (
+                epoch == self.epochs or stop_process
+            )
+            if periodic or best or final:
+                self._save_checkpoint(
+                    epoch, save_best=best, only_best=not periodic, final=final
+                )
 
             if stop_process:  # early_stop
                 break
@@ -241,6 +252,15 @@ class BaseTrainer:
             raise RuntimeError(f"No training batch completed in epoch {epoch}")
 
         logs = self.train_metrics.result()
+        if self.metric_periods:
+            self.evaluation_metrics = MetricTracker(
+                *self.config.writer.loss_names,
+                quality_names=[
+                    metric.name
+                    for metric in self.metrics["inference"]
+                    if epoch % self.metric_periods.get(metric.name, 1) == 0
+                ],
+            )
         for part, dataloader in self.evaluation_dataloaders.items():
             val_logs = self._evaluation_epoch(part, dataloader)
             logs.update({f"{part}_{name}": value for name, value in val_logs.items()})
@@ -433,17 +453,12 @@ class BaseTrainer:
                 continue
             self.writer.add_scalar(name, value)
 
-    def _save_checkpoint(self, epoch, save_best=False, only_best=False):
-        """
-        Save the checkpoints.
-
-        Args:
-            epoch (int): current epoch number.
-            save_best (bool): if True, rename the saved checkpoint to 'model_best.pth'.
-            only_best (bool): if True and the checkpoint is the best, save it only as
-                'model_best.pth'(do not duplicate the checkpoint as
-                checkpoint-epochEpochNumber.pth)
-        """
+    def _save_checkpoint(self, epoch, save_best=False, only_best=False, final=False):
+        """Publish the epoch, best and final snapshots requested for this epoch."""
+        local = self.cfg_trainer.get("save_local", True)
+        upload = self.config.writer.log_checkpoints
+        if not (local or upload):
+            return
         arch = type(self.model).__name__
         state = {
             "arch": arch,
@@ -465,22 +480,23 @@ class BaseTrainer:
             "monitor_best": self.mnt_best,
             "config": OmegaConf.to_container(self.config, resolve=False),
         }
-        filename = self.checkpoint_dir / f"checkpoint-epoch{epoch}.pth"
-        if not (only_best and save_best):
-            self._write_checkpoint(state, filename)
-            if self.config.writer.log_checkpoints:
-                self.writer.add_checkpoint(
-                    str(filename), str(self.checkpoint_dir.parent)
-                )
-            self.logger.info(f"Saving checkpoint: {filename} ...")
+        names = []
+        if not only_best:
+            names.append(f"checkpoint-epoch{epoch}.pth")
         if save_best:
-            best_path = self.checkpoint_dir / "model_best.pth"
-            self._write_checkpoint(state, best_path)
-            if self.config.writer.log_checkpoints:
-                self.writer.add_checkpoint(
-                    str(best_path), str(self.checkpoint_dir.parent)
-                )
-            self.logger.info("Saving current best: model_best.pth ...")
+            names.append("model_best.pth")
+        if final:
+            names.append("checkpoint-final.pth")
+
+        directory = nullcontext(self.checkpoint_dir) if local else TemporaryDirectory()
+        with directory as folder:
+            for name in names:
+                path = Path(folder) / name
+                self._write_checkpoint(state, path)
+                if upload:
+                    self.writer.add_checkpoint(str(path), str(self.checkpoint_dir.parent))
+                if local:
+                    self.logger.info("Saved checkpoint: %s", path)
 
     @staticmethod
     def _write_checkpoint(state, path):

@@ -1,0 +1,44 @@
+defaults:
+  - hifigan
+  - override metrics: hifigan_final
+  - _self_
+
+dataloader:
+  train:
+    batch_size: 16
+datasets:
+  train:
+    segment_size: 8192
+    val_size: 100
+    test_size: 300
+optimization:
+  amp:
+    enabled: true
+    dtype: bfloat16
+  compile:
+    enabled: true
+    generator: true
+    discriminators: true
+    backend: inductor
+    mode: default
+trainer:
+  device: cuda
+  epoch_len: null
+  n_epochs: 200
+  max_grad_norm_g: null
+  max_grad_norm_d: null
+  early_stop: 0
+  skip_oom: false
+  eval_partitions: [val]
+  metric_periods:
+    lsd: 1
+    stoi: 1
+    utmos: 1
+    pesq: 10
+  monitor: min val_loss_mel
+  save_period: 10
+  save_final: true
+  save_local: true
+writer:
+  run_name: hifigan-v1-final
+  log_checkpoints: false

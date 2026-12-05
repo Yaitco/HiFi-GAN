@@ -1,0 +1,12 @@
+defaults:
+  - inference
+  - writer: cometml
+  - override metrics: hifigan_final
+  - _self_
+
+inferencer:
+  eval_partitions: [test]
+  from_pretrained: saved/hifigan-v1-final/model_best.pth
+  save_path: hifigan-v1-final
+writer:
+  run_name: hifigan-v1-final-test

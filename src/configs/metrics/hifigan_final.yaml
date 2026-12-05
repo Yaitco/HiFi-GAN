@@ -1,0 +1,15 @@
+defaults:
+  - hifigan
+  - _self_
+
+inference:
+  utmos:
+    enabled: true
+    metric:
+      device: cuda
+  stoi:
+    enabled: true
+  pesq:
+    enabled: true
+  lsd:
+    enabled: true
