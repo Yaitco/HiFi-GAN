@@ -1,0 +1,2 @@
+_target_: src.datasets.CustomDirDataset
+root: data/custom
