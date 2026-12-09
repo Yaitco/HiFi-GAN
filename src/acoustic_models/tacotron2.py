@@ -2,6 +2,9 @@ import torch
 from speechbrain.inference.TTS import Tacotron2
 
 
+class TacotronDecodeLimitError(RuntimeError):
+    """Raised when Tacotron2 reaches its maximum decoder length."""
+
 class Tacotron2AcousticModel:
     def __init__(
         self,
@@ -24,7 +27,28 @@ class Tacotron2AcousticModel:
         self.model.eval()
         self.model.requires_grad_(False)
 
+        decoder = self.model.hparams.model.decoder
+
+        self.max_decoder_steps = decoder.max_decoder_steps
+
+        if not decoder.early_stopping:
+            raise RuntimeError(
+                "Tacotron2 must use early_stopping to detect truncation"
+            )
+
     @torch.inference_mode()
     def __call__(self, text: str) -> torch.Tensor:
         mel, mel_lengths, _ = self.model.encode_text(text)
-        return mel[..., : mel_lengths.item()]
+        mel_length = int(mel_lengths[0].item())
+
+        if mel_length >= self.max_decoder_steps:
+            raise TacotronDecodeLimitError(
+                f"Tacotron2 reached max_decoder_steps="
+                f"{self.max_decoder_steps} for text: {text[:100]!r}"
+            )
+
+        if mel_length <= 0:
+            raise RuntimeError("Tacotron2 generated an empty mel")
+        
+        mel = mel[..., : mel_length]
+        return mel.float()

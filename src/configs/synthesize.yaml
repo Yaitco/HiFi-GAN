@@ -20,4 +20,12 @@ mel_spectrogram:
 
 text_processing:
   split_sentences: true
-  pause_duration: 0.2
+  sentence_pause_duration: 0.2
+  split_pause_duration: 0.12
+
+text_normalization:
+  enabled: true
+  language: en
+  input_case: cased
+  deterministic: true
+  cache_dir: pretrained_models/nemo_tn
