@@ -55,16 +55,16 @@ class CometMLWriter:
             # Resumed runs share a Comet key. Keep each session's archive independent.
             offline_directory = mkdtemp(prefix="run-", dir=archive_dir)
 
+        start_mode = None
+        if mode == "online" and "trainer" in project_config:
+            start_mode = "get" if project_config["trainer"].get("resume_from") else "create"
+
         self.exp = comet_ml.start(
             project_name=project_name,
             workspace=workspace,
             experiment_key=run_id,
             online=mode == "online",
-            mode=(
-                "get"
-                if mode == "online" and project_config.get("trainer", {}).get("resume_from")
-                else None
-            ),
+            mode=start_mode,
             experiment_config=comet_ml.ExperimentConfig(
                 name=run_name,
                 offline_directory=offline_directory,

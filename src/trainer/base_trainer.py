@@ -174,11 +174,21 @@ class BaseTrainer:
 
         resume_from = self.cfg_trainer.get("resume_from")
         from_pretrained = self.cfg_trainer.get("from_pretrained")
+        init_training_state_from = self.cfg_trainer.get("init_training_state_from")
         if resume_from is not None and from_pretrained is not None:
             raise ValueError("Set only one of resume_from and from_pretrained")
+        if init_training_state_from is not None and from_pretrained is not None:
+            raise ValueError("Set only one of init_training_state_from and from_pretrained")
         if resume_from is not None:
             self._resume_checkpoint(self.checkpoint_dir / resume_from)
-        if from_pretrained is not None:
+        elif init_training_state_from is not None:
+            checkpoint = self._load_training_state(init_training_state_from)
+            self.logger.info(
+                "Initialized new run from epoch %s of %s",
+                checkpoint["epoch"],
+                init_training_state_from,
+            )
+        elif from_pretrained is not None:
             self._from_pretrained(from_pretrained)
 
     def train(self):
@@ -285,20 +295,29 @@ class BaseTrainer:
         self._log_batch(batch_idx, batch)
 
     def _evaluation_epoch(self, part, dataloader):
+        metrics = self.evaluation_metrics
+        if part == "val_tts":
+            metrics = MetricTracker(
+                quality_names=[name for name in metrics.quality_names if name == "utmos"]
+            )
+        metrics.reset()
+
         self.is_train = False
         self.model.eval()
-        self.evaluation_metrics.reset()
         if not len(dataloader):
             return {}
 
+        example_ids = self.cfg_trainer.get("eval_example_ids")
+        self.writer.set_step(self.global_step, part)
         with torch.no_grad():
             for batch_idx, batch in enumerate(tqdm(dataloader, desc=part)):
-                batch = self.process_batch(batch, metrics=self.evaluation_metrics)
-            self.writer.set_step(self.global_step, part)
-            self._log_scalars(self.evaluation_metrics)
+                batch = self.process_batch(batch, metrics=metrics)
+                if example_ids is not None and batch["utterance_id"][0] in example_ids:
+                    self._log_batch(batch_idx, batch, part)
+        if example_ids is None:
             self._log_batch(batch_idx, batch, part)
-
-        return self.evaluation_metrics.result()
+        self._log_scalars(metrics)
+        return metrics.result()
 
     def _monitor_performance(self, logs, not_improved_count):
         """
@@ -508,21 +527,10 @@ class BaseTrainer:
         finally:
             temporary_path.unlink(missing_ok=True)
 
-    def _resume_checkpoint(self, resume_path):
-        """
-        Resume from a saved checkpoint (in case of server crash, etc.).
-        The function loads state dicts for everything, including model,
-        optimizers, etc.
-
-        Notice that the checkpoint should be located in the current experiment
-        saved directory (where all checkpoints are saved in '_save_checkpoint').
-
-        Args:
-            resume_path (str): Path to the checkpoint to be resumed.
-        """
-        resume_path = str(resume_path)
-        self.logger.info(f"Loading checkpoint: {resume_path} ...")
-        checkpoint = self._load_checkpoint(resume_path)
+    def _load_training_state(self, path):
+        """Restore model, optimizers and schedulers from a full training checkpoint."""
+        self.logger.info("Loading checkpoint: %s ...", path)
+        checkpoint = self._load_checkpoint(path)
         required = {
             "epoch",
             "monitor_best",
@@ -579,9 +587,16 @@ class BaseTrainer:
             if scheduler is not None:
                 scheduler.load_state_dict(checkpoint[key])
 
+        return checkpoint
+
+    def _resume_checkpoint(self, resume_path):
+        """Continue training and monitoring within the same experiment."""
+        checkpoint = self._load_training_state(resume_path)
         self.start_epoch = checkpoint["epoch"] + 1
         self.mnt_best = checkpoint["monitor_best"]
-        previous_epoch_len = OmegaConf.select(checkpoint_config, "trainer.epoch_len")
+        previous_epoch_len = OmegaConf.select(
+            OmegaConf.create(checkpoint["config"]), "trainer.epoch_len"
+        )
         self.global_step = checkpoint.get(
             "global_step", checkpoint["epoch"] * (previous_epoch_len or self.epoch_len)
         )

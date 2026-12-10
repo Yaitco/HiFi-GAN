@@ -1,0 +1,22 @@
+defaults:
+  - ljspeech
+  - _self_
+
+val_gt: ${datasets.val}
+
+val_tf:
+  _target_: src.datasets.ljspeech_robust_dataset.LJSpeechRobustDataset
+  root: ${datasets.val.root}
+  sample_rate: ${datasets.val.sample_rate}
+  segment_size: ${datasets.val.segment_size}
+  split: ${datasets.val.split}
+  val_size: ${datasets.val.val_size}
+  test_size: ${datasets.val.test_size}
+  seed: ${datasets.val.seed}
+  mel_dir: data/predicted_mels/tacotron2/val
+  hop_length: ${mel_spectrogram.hop_length}
+
+val_tts:
+  _target_: src.datasets.mel_files.MelFiles
+  root: data/predicted_mels/tacotron2/val_tts
+  manifest: manifest.json

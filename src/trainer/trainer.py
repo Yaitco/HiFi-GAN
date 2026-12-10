@@ -70,6 +70,18 @@ class Trainer(BaseTrainer):
         Return the batch with its scalar loss. Training steps can record
         grad_norm_g and grad_norm_d in the supplied tracker.
         """
+        if not self.is_train and "audio" not in batch:
+            input_mel = batch["real_mel"].to(self.device, dtype=torch.float32)
+            batch["fake_audio"] = self.model(input_mel).squeeze(1)
+
+            active = [
+                metric
+                for metric in self.metrics["inference"]
+                if metric.name in metrics.quality_names and not metric.requires_reference
+            ]
+            update_quality(active, batch, metrics)
+            return batch
+
         batch = self.move_batch_to_device(batch)
         batch = self.transform_batch(batch)
 
@@ -84,7 +96,9 @@ class Trainer(BaseTrainer):
         with torch.no_grad():
             real_mel = self.mel_transform(audio)
 
-        fake_audio = self._forward(generate, real_mel).float()
+        input_mel = batch.get("mel", real_mel).to(audio.device)
+        fake_audio = self._forward(generate, input_mel).float()
+
         fake_audio = fake_audio[..., :audio.shape[-1]]
         real_audio = audio.unsqueeze(1)
 
@@ -177,9 +191,20 @@ class Trainer(BaseTrainer):
 
     def _log_batch(self, batch_idx, batch, mode="train"):
         sample_rate = self.config.mel_spectrogram.sample_rate
+        suffix = ""
+        if mode != "train" and self.cfg_trainer.get("eval_example_ids"):
+            suffix = f"_{batch['utterance_id'][0]}"
+            if "text" in batch:
+                self.writer.add_text(f"text{suffix}", batch["text"][0])
+
         for key in ("audio", "fake_audio"):
             if key in batch:
-                self.writer.add_audio(key, batch[key][0], sample_rate=sample_rate)
-        for key in ("real_mel", "fake_mel"):
+                self.writer.add_audio(f"{key}{suffix}", batch[key][0], sample_rate=sample_rate)
+        mel_names = {
+            "real_mel": "real_mel" if "audio" in batch else "tts_mel",
+            "fake_mel": "fake_mel",
+            "mel": "teacher_forced_mel",
+        }
+        for key, name in mel_names.items():
             if key in batch:
-                self.writer.add_mel_spectrogram(key, batch[key][0])
+                self.writer.add_mel_spectrogram(f"{name}{suffix}", batch[key][0])

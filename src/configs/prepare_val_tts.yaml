@@ -1,0 +1,8 @@
+defaults:
+  - synthesize
+  - override datasets: ljspeech_robust
+  - _self_
+
+output_dir: ${datasets.val_tts.root}
+text_processing:
+  split_sentences: false

@@ -1,0 +1,14 @@
+defaults:
+  - hifigan_final
+  - override datasets: ljspeech_control
+  - _self_
+
+trainer:
+  n_epochs: 50
+  eval_partitions: [val_gt, val_tf, val_tts]
+  eval_example_ids: [LJ045-0084, LJ018-0351, LJ009-0029]
+  monitor: min val_tf_loss_mel
+  init_training_state_from: saved/hifigan-v1-final/checkpoint-final.pth
+
+writer:
+  run_name: hifigan-v1-control

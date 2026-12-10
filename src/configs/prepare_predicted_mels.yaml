@@ -1,0 +1,27 @@
+defaults:
+  - datasets: ljspeech
+  - acoustic_model: tacotron2
+  - mel_spectrogram: default
+  - _self_
+
+seed: 42
+device: auto
+
+batch_size: 16
+num_workers: 0
+
+output_dir: data/predicted_mels/tacotron2
+
+splits:
+  - train
+  - val
+
+overwrite: false
+limit: null
+
+datasets:
+  train:
+    segment_size: null
+
+  val:
+    segment_size: null

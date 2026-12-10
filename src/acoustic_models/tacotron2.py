@@ -1,4 +1,5 @@
 import torch
+from torch.nn.utils.rnn import pad_sequence
 from speechbrain.inference.TTS import Tacotron2
 
 
@@ -52,3 +53,71 @@ class Tacotron2AcousticModel:
         
         mel = mel[..., : mel_length]
         return mel.float()
+
+    @torch.inference_mode()
+    def teacher_force(
+        self,
+        texts: list[str],
+        gt_mels: list[torch.Tensor],
+    ) -> list[torch.Tensor]:
+
+        sequences, lengths = [], []
+
+        for text in texts:
+            sequence, length = self.model.text_to_seq(text)
+            sequences.append(torch.as_tensor(sequence, dtype=torch.long))
+            lengths.append(length)
+
+        order = sorted(
+            range(len(texts)),
+            key=lambda i: lengths[i],
+            reverse=True,
+        )
+
+        text_tensor = pad_sequence(
+            sequences,
+            batch_first=True,
+            padding_value=0,
+        )[order].to(self.device)
+
+        input_lengths = torch.tensor(
+            lengths,
+            dtype=torch.long,
+        )[order].to(self.device)
+
+        gt_mels = [gt_mels[i] for i in order]
+
+        output_lengths = torch.tensor(
+            [mel.shape[-1] for mel in gt_mels],
+            dtype=torch.long,
+            device=self.device,
+        )
+
+        mel_tensor = pad_sequence(
+            [mel.transpose(0, 1) for mel in gt_mels],
+            batch_first=True,
+        ).transpose(1, 2).to(
+            device=self.device,
+            dtype=torch.float32,
+        )
+
+        tacotron = self.model.hparams.model
+
+        inputs = (
+            text_tensor,
+            input_lengths,
+            mel_tensor,
+            max(lengths),
+            output_lengths,
+        )
+
+        _, predicted_mel, _, alignments = tacotron(inputs)
+
+        results = [None] * len(texts)
+
+        for batch_idx, original_idx in enumerate(order):
+            num_frames = gt_mels[batch_idx].shape[-1]
+
+            results[original_idx] = predicted_mel[batch_idx, :, :num_frames].float().cpu().clone()
+
+        return results

@@ -1,0 +1,8 @@
+defaults:
+  - ljspeech_control
+  - _self_
+
+train:
+  _target_: ${datasets.val_tf._target_}
+  mel_dir: data/predicted_mels/tacotron2/train
+  hop_length: ${mel_spectrogram.hop_length}

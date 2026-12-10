@@ -1,0 +1,7 @@
+defaults:
+  - hifigan_control
+  - override datasets: ljspeech_robust
+  - _self_
+
+writer:
+  run_name: hifigan-v1-robust
