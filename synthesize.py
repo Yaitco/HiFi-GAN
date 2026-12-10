@@ -15,15 +15,21 @@ from src.utils.text_utils import split_long_sentence
 from nemo_text_processing.text_normalization.normalize import Normalizer
 
 def load_generator(config, device):
-    model = instantiate(config.model)
-    path = config.checkpoint_path
+    """Load a generator export or extract the generator from a training checkpoint."""
+    checkpoint = torch.load(
+        config.checkpoint_path, map_location="cpu", weights_only=True
+    )
+    state = checkpoint.get("state_dict", checkpoint)
+    if any(key.startswith("generator.") for key in state):
+        state = {
+            key.removeprefix("generator."): value
+            for key, value in state.items()
+            if key.startswith("generator.")
+        }
 
-    checkpoint = torch.load(path, map_location='cpu')
-    state_dict = checkpoint.get("state_dict", checkpoint)
-
-    model.load_state_dict(state_dict, strict=True)
-
-    generator = model.generator.to(device)
+    generator = instantiate(config.model.generator)
+    generator.load_state_dict(state, strict=True)
+    generator.to(device)
     generator.eval()
     generator.requires_grad_(False)
 

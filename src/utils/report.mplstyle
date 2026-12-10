@@ -1,0 +1,43 @@
+font.family: DejaVu Sans
+font.size: 10
+axes.labelsize: 10
+axes.titlesize: 11
+figure.labelsize: 10
+xtick.labelsize: 9
+ytick.labelsize: 9
+legend.fontsize: 9
+text.color: 27272A
+axes.labelcolor: 27272A
+axes.edgecolor: 27272A
+xtick.color: 27272A
+ytick.color: 27272A
+figure.facecolor: white
+axes.facecolor: white
+savefig.facecolor: white
+
+# Ground Truth, baseline HiFi-GAN, Control, Robustness (in that order).
+axes.prop_cycle: cycler('color', ['52525B', '0072B2', 'D55E00', '009E73']) + cycler('linestyle', ['-', '--', '-.', ':'])
+lines.linewidth: 1.6
+axes.linewidth: 0.8
+axes.spines.top: False
+axes.spines.right: False
+axes.axisbelow: True
+axes.grid: True
+axes.grid.axis: y
+grid.color: E5E7EB
+grid.linewidth: 0.5
+legend.frameon: False
+legend.handlelength: 2.4
+legend.columnspacing: 1.2
+errorbar.capsize: 2
+image.cmap: magma
+image.interpolation: nearest
+
+figure.figsize: 7.0, 3.0
+figure.constrained_layout.use: True
+figure.constrained_layout.w_pad: 0.045
+figure.constrained_layout.h_pad: 0.035
+axes.titlepad: 4
+axes.labelpad: 3
+savefig.dpi: 300
+pdf.fonttype: 42

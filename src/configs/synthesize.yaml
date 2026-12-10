@@ -5,7 +5,7 @@ defaults:
   - mel_spectrogram: default
   - _self_
 
-checkpoint_path: saved/hifigan-v1-final/model_best.pth
+checkpoint_path: pretrained_models/robust/generator.pth
 output_dir: outputs/synthesis
 
 text: null

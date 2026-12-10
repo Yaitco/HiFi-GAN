@@ -18,3 +18,10 @@ hydra-core
 black
 isort
 pre-commit
+
+# Text-to-speech, evaluation and public resource downloads
+huggingface_hub>=1.0,<3
+nemo_text_processing==1.2.0
+pynini==2.1.6.post1
+pysbd==0.3.4
+requests>=2.32,<3
