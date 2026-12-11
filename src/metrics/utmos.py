@@ -25,6 +25,7 @@ class UTMOSMetric(BaseMetric):
                 "tarepan/SpeechMOS:ed25eacbfa42b99156c36ebec67a733b5dbb9b79",
                 "utmos22_strong",
                 trust_repo=True,
+                skip_validation=True,  # The repository revision is pinned above.
                 pretrained=True,
             )
 
